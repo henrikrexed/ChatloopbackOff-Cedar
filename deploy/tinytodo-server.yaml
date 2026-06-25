@@ -24,7 +24,17 @@ spec:
       # stage survive the reveal. That is the GitOps demo beat.
       containers:
         - name: tinytodo-server
-          image: ghcr.io/henrikrexed/tinytodo-server:dev
+          # Pinned to the in-process Cedar (Go SDK) image digest published for
+          # main@d387ad5 (ISI-1439 / build-tinytodo run). The bare `:dev` tag is
+          # mutable, so with the default imagePullPolicy: IfNotPresent a node that
+          # already cached an earlier `:dev` (the pre-ISI-1184 Python + cedar-agent
+          # sidecar build) keeps running that STALE image even after the tag is
+          # re-pushed — which 502'd every /api op because the old build expects a
+          # cedar-agent at 127.0.0.1:8180 that this sidecar-less deploy no longer
+          # provides (ISI-1444). A digest ref is content-addressed, so the kubelet
+          # MUST pull this exact Go image. Bump this digest whenever you republish
+          # tinytodo-server (the build-tinytodo workflow prints the new index digest).
+          image: ghcr.io/henrikrexed/tinytodo-server:dev@sha256:744817ca2674bd878a225d88653dc374ee6049883df05dbb0423a3106b14bad3
           env:
             - name: CEDAR_POLICIES_PATH
               value: /cedar/policies.cedar
