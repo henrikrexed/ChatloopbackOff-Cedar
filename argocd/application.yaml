@@ -6,10 +6,13 @@
 #
 # Apply of this Application is gated (board-side) on the cluster existing:
 # the cedar-webhook-certs Secret + the proxmox-clusters fix-branch merge.
+# NOTE: the live Application on cedar-livestream-demo is named `tinytodo` (Synced/
+# Healthy), so this manifest uses that name to match — `kubectl -n argocd get
+# application tinytodo`. (The destination namespace is still `cedar-tinytodo`.)
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: cedar-tinytodo
+  name: tinytodo
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io

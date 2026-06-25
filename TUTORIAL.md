@@ -396,9 +396,15 @@ The TinyTodo app lives in the **`cedar-tinytodo`** namespace and is delivered by
 - **`tinytodo-client`** — an idle pod we `kubectl exec` into to act as the demo
   principals **kesha, aaron, emina, andrew**.
 
+> **zsh users (macOS default): run `setopt interactive_comments` once** before
+> pasting any command in this tutorial. zsh does **not** treat a trailing `#` as a
+> comment unless that option is set, so a line like `ttc users   # known principals`
+> passes the `#` text as arguments (`error: unrecognized arguments: # ...`). bash
+> users can ignore this. The inline `#` notes below are explanatory only.
+
 ```bash
-kubectl -n cedar-tinytodo get pods            # tinytodo-server (1/1) + tinytodo-client (1/1)
-kubectl -n argocd get application cedar-tinytodo   # SYNCED / Healthy
+kubectl -n cedar-tinytodo get pods       # tinytodo-server (1/1) + tinytodo-client (1/1)
+kubectl -n argocd get application tinytodo   # SYNCED / Healthy
 ```
 
 A tiny client helper (use it for every command below):
@@ -406,7 +412,8 @@ A tiny client helper (use it for every command below):
 ```bash
 # Run the TinyTodo CLI inside the client pod, as a chosen principal.
 ttc() { kubectl -n cedar-tinytodo exec deploy/tinytodo-client -- python3 /app/tinytodo.py "$@"; }
-ttc users     # -> known principals: kesha, aaron, emina, andrew
+# Known principals: kesha, aaron, emina, andrew
+ttc users
 ```
 
 ## A1.1 Start with NO policy — Cedar denies everything
