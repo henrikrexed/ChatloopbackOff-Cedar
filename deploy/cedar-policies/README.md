@@ -1,37 +1,31 @@
-# Cedar PDP artifacts (cedar-agent 0.2.2)
+# Cedar PDP artifacts
 
-`permitio/cedar-agent:0.2.2` loads its `--policies` and `--schema` startup
-files as **JSON**, so the applied artifacts are JSON. To keep policies
-human-editable, the Cedar text is the source of truth and the JSON is generated:
+The `tinytodo-server` embeds the **Cedar Go SDK** and parses these files directly
+(`cedar.NewPolicySetFromBytes`), so there is **no JSON conversion step** — the
+Cedar source IS the applied artifact.
 
 | File | Role |
 |------|------|
-| `policies.cedar` | **Source of truth.** Human-readable Cedar. Edit this. |
-| `gen.py` / `Makefile` | Converter. `make gen` regenerates `policies.json`. |
-| `policies.json` | **Generated, applied** artifact — array of `{ "id", "content" }`. Do not hand-edit. |
-| `schema.cedarschema.json` | Cedar **JSON** schema for TinyTodo (stable; not live-edited). |
+| `policies.cedar` | **Source of truth and applied artifact.** The server reads it as-is, hot-reloading on change. Edit this; it is the only file in the live-edit beat. |
+| `schema.cedarschema.json` | Cedar JSON schema for TinyTodo. **Authoring/validation reference only** — Cedar evaluation does not require a schema, so the running server does not load it. Kept for documentation and CI validation. |
 
-`Application` is modeled as a plain entity type (rather than the `enum` form)
-for compatibility with cedar-agent 0.2.2's bundled cedar-policy. Source of the
-policies/schema: `cedar-policy/cedar-examples/tinytodo`.
+Source of the policies/schema: `cedar-policy/cedar-examples/tinytodo`.
 
 ## Editing policies (the GitOps loop)
 
-1. Edit `policies.cedar`. Each policy gets its cedar-agent id from the
-   `// @id: <id>` marker line above it.
-2. Run `make gen` (pure Python text pass — no cedar toolchain needed).
-3. Commit `policies.cedar` **and** the regenerated `policies.json`.
-4. Argo CD syncs → the kustomize ConfigMap hash rolls the pod → cedar-agent
-   reloads → the decision changes live on stage.
-
-`make check` (used in CI) fails if `policies.json` is out of date with
-`policies.cedar`.
+1. Edit `policies.cedar`. The `// @id: <id>` markers are presenter bookmarks
+   (cedar-go auto-numbers policies internally).
+2. Commit `policies.cedar`.
+3. Argo CD syncs → the `cedar-policies` ConfigMap is updated **in place** (its
+   name is stable, no hash suffix) → the kubelet propagates the new file to the
+   mounted volume → the server **hot-reloads** the policy set within a few
+   seconds. The decision changes live on stage **without rolling the pod**, so
+   lists created on stage survive the reveal.
 
 ## On-stage demo beat — enable "interns may not create lists" (Policy 5)
 
 `policies.cedar` already contains Policy 5, **commented out**. During the stream,
-uncomment its body (leave the `// @id: policy5` marker as-is), run `make gen`,
-and commit:
+uncomment its body (leave the `// @id: policy5` marker as-is) and commit:
 
 ```cedar
 // @id: policy5
@@ -45,15 +39,9 @@ forbid (
 After sync, an intern (`User::"aaron"` in `Team::"interns"`) is **DENIED**
 `CreateList` while non-interns still succeed.
 
-## Schema note
-
-`schema.cedarschema.json` is committed as JSON directly. The schema is stable
-during the demo (it is not part of the live-edit beat), and converting the
-human-readable `.cedarschema` to cedar-agent JSON requires the `cedar` CLI,
-which is intentionally kept out of the on-stage path.
-
 ## Smoke check after a sync
 
-- `GET /v1/policies` → returns the base policies (non-empty).
+- `GET /healthz` on the server → `{"status":"ok","policies":<n>}` (n matches the
+  active policy count).
 - `kesha create-list groceries` → ALLOW (Policy 0).
 - unauthorized action → DENY (a real Cedar decision, not deny-all).

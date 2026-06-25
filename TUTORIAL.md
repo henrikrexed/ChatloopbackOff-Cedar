@@ -4,8 +4,9 @@
 > ship with Git":
 >
 > - **[ACT 1 — TinyTodo app authorization](#act-1--tinytodo-app-authorization-gitops-policy-reveal)**
->   (jump to the bottom): a real app whose every decision is made by a Cedar PDP
->   (`cedar-agent`). We start with **no policy** (the app denies everything), then
+>   (jump to the bottom): a real app whose every decision is made by Cedar,
+>   embedded in-process via the Cedar Go SDK. We start with **no policy** (the app
+>   denies everything), then
 >   add `permit` rules one at a time **via Git → Argo CD sync** and watch access
 >   open up — ending with a `forbid` rule revealed live.
 > - **ACT 2 — Cluster admission** (sections 0–5 below): the same idea at the
@@ -345,21 +346,20 @@ tutorial again from §0.2 any time.
 The TinyTodo app lives in the **`cedar-tinytodo`** namespace and is delivered by
 **Argo CD**, which watches `deploy/` in this repo (`argocd/application.yaml`):
 
-- **`tinytodo-server`** — the app, with a **`cedar-agent` sidecar** in the same
-  pod. The server makes **no authorization decision itself**: for every request it
-  asks the sidecar over HTTP (`POST 127.0.0.1:8180/v1/is_authorized`). See
+- **`tinytodo-server`** — the app. It embeds the **Cedar Go SDK** and decides
+  **every** request **in-process** (`cedar.Authorize(...)`) — no sidecar. See
   [`app/`](app/) for the source.
-- The sidecar loads its **policies and schema from files** —
-  `deploy/cedar-policies/policies.json` and `schema.cedarschema.json` — mounted
-  from a kustomize **ConfigMap whose name is content-hashed**. So when we change
-  `policies.cedar`, run `make gen`, and merge it, kustomize generates a new
-  ConfigMap name → the pod rolls → cedar-agent reloads with the new policy.
-  **That is the GitOps beat.**
+- The server loads its **policies from a file** —
+  `deploy/cedar-policies/policies.cedar` — mounted from a kustomize **ConfigMap
+  with a stable name**. So when we change `policies.cedar` and merge it, Argo CD
+  updates that ConfigMap **in place**, the kubelet refreshes the mounted file, and
+  the server **hot-reloads** the policy set — flipping the live decision **without
+  rolling the pod**, so lists created on stage survive. **That is the GitOps beat.**
 - **`tinytodo-client`** — an idle pod we `kubectl exec` into to act as the demo
   principals **kesha, aaron, emina, andrew**.
 
 ```bash
-kubectl -n cedar-tinytodo get pods            # tinytodo-server (2/2) + tinytodo-client (1/1)
+kubectl -n cedar-tinytodo get pods            # tinytodo-server (1/1) + tinytodo-client (1/1)
 kubectl -n argocd get application cedar-tinytodo   # SYNCED / Healthy
 ```
 
@@ -381,7 +381,7 @@ syncs it (this *is* the first GitOps action of the demo):
 # In deploy/cedar-policies/policies.cedar, comment out / remove all permit rules
 # (leave the file present but with no active policy), then:
 git commit -am "demo: start ACT 1 from an empty policy set"
-git push          # open PR -> merge -> Argo CD syncs -> cedar-agent reloads (~30s)
+git push          # open PR -> merge -> Argo CD syncs -> server hot-reloads (~30-90s)
 ```
 
 > **Tip:** to keep the reveal snappy on camera, do the empty-policy commit
@@ -415,8 +415,11 @@ permit (
 
 ```bash
 git commit -am "feat(policy): allow CreateList + GetLists"
-git push    # PR -> merge -> Argo sync -> pod rolls
-kubectl -n cedar-tinytodo rollout status deploy/tinytodo-server   # wait for the new ConfigMap
+git push    # PR -> merge -> Argo sync -> ConfigMap updated in place
+# Wait ~30-90s for the kubelet to refresh the mounted file + the server to reload.
+# /healthz reports the live policy count once it has picked up the change:
+kubectl -n cedar-tinytodo exec deploy/tinytodo-client -- \
+  python3 -c "import urllib.request,json;print(json.load(urllib.request.urlopen('http://tinytodo-server:8080/healthz')))"
 ```
 
 Re-run the **same** commands — they flip to allowed:
@@ -437,8 +440,8 @@ ttc --user kesha create-task 0 "buy milk"
 
 ## A1.3 Policy 1 — owners get full control of their lists
 
-Uncomment **Policy 1** (`when { resource.owner == principal }`). Commit, push,
-merge, wait for the rollout — then:
+Uncomment **Policy 1** (`when { resource is List && resource.owner == principal }`).
+Commit, push, merge, wait ~30-90s for the hot-reload — then:
 
 ```bash
 ttc --user kesha create-task 0 "buy milk"
@@ -447,8 +450,8 @@ ttc --user kesha get-list 0
 # ALLOWED {... "tasks": [{"id": 1, "name": "buy milk", "state": "unchecked"}]}
 ```
 
-This decision used **data, not just rules**: cedar-agent evaluated
-`resource.owner == principal` against the list's `owner` attribute the server sent.
+This decision used **data, not just rules**: Cedar evaluated
+`resource.owner == principal` against the list's `owner` attribute the server holds.
 
 ## A1.4 Policy 2 — readers/editors can view a shared list
 
@@ -460,7 +463,7 @@ ttc --user aaron get-list 0
 ```
 
 kesha shares it (owner action, allowed by Policy 1), then uncomment **Policy 2**
-(`principal in resource.readers || principal in resource.editors`), commit/merge/roll:
+(`principal in resource.readers || principal in resource.editors`), commit/merge/reload:
 
 ```bash
 ttc --user kesha share 0 --with aaron --role reader
@@ -515,8 +518,7 @@ forbid (
 
 ```bash
 git commit -am "feat(policy): forbid interns from creating lists"
-git push    # PR -> merge -> Argo sync -> roll
-kubectl -n cedar-tinytodo rollout status deploy/tinytodo-server
+git push    # PR -> merge -> Argo sync -> ConfigMap updated in place -> hot-reload (~30-90s)
 ```
 
 Re-run — the **same** action now flips for the intern, while everyone else is
@@ -530,14 +532,16 @@ ttc --user kesha create-list another-kesha-list
 ```
 
 "One `forbid` rule, merged like any other change, instantly denied a whole class
-of principals — no redeploy of the app, no restart of the API. Policy is data."
+of principals — no redeploy of the app, no restart, not even a pod roll. Policy is data."
 
 ## A1.7 Reset (re-runnable)
 
 Revert `policies.cedar` to `main`'s resting state (Policies 0–3 active, Policy 5
-commented) and let Argo sync, or restart the server to drop the in-memory lists:
+commented) and let Argo sync. The policy reload alone does **not** clear the
+in-memory lists/tasks (that is the point — state survives a policy change); to
+also wipe the demo data, restart the server:
 
 ```bash
 git checkout main -- deploy/cedar-policies/policies.cedar && git commit -am "demo: reset ACT 1 policies" && git push
-kubectl -n cedar-tinytodo rollout restart deploy/tinytodo-server   # clears lists/tasks
+kubectl -n cedar-tinytodo rollout restart deploy/tinytodo-server   # only to clear in-memory lists/tasks
 ```
