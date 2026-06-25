@@ -175,6 +175,8 @@ kind: Policy
 metadata:
   name: deny-deploy-bot
 spec:
+  validation:
+    enforced: false
   content: |
     forbid (
       principal is k8s::User,
@@ -220,6 +222,8 @@ kind: Policy
 metadata:
   name: deny-deploy-bot
 spec:
+  validation:
+    enforced: false
   content: |
     forbid (
       principal is k8s::User,
@@ -268,6 +272,8 @@ kind: Policy
 metadata:
   name: forbid-prod-named-configmaps
 spec:
+  validation:
+    enforced: false
   content: |
     forbid (
       principal,
