@@ -22,8 +22,8 @@ permit (
 // including the `resource is List` type guard — the Cedar Go SDK supports the
 // modern `is` operator, so the workaround the old cedar-agent 0.2.2 forced
 // (guarding on the `owner` attribute) is no longer needed.
-permit (principal, action, resource)
-when { resource is List && resource.owner == principal };
+//permit (principal, action, resource)
+//when { resource is List && resource.owner == principal };
 
 // @id: policy2
 permit (principal, action == Action::"GetList", resource)
