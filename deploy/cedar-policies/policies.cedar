@@ -1,12 +1,14 @@
-// TinyTodo base policies — human-editable Cedar source of truth.
+// TinyTodo base policies — the Cedar source of truth, applied as-is.
 //
-// cedar-agent 0.2.2 loads its --policies file as JSON, NOT raw Cedar. So this
-// file is the source the presenter edits; `make gen` (or `python3 gen.py`)
-// regenerates the applied artifact `policies.json`. Commit both → Argo CD syncs
-// → the kustomize ConfigMap hash rolls the pod → cedar-agent reloads.
+// The tinytodo-server embeds the Cedar Go SDK and parses THIS file directly
+// (cedar.NewPolicySetFromBytes), so there is no JSON conversion step: this file
+// is both what the presenter edits and what the PDP runs. It is mounted from the
+// kustomize `cedar-policies` ConfigMap; commit a change → Argo CD syncs → the
+// ConfigMap is updated in place → the server hot-reloads it (no pod roll, lists
+// survive). That is the GitOps demo beat.
 //
-// Each policy's cedar-agent id comes from the `// @id: <id>` marker above it.
-// Source: cedar-policy/cedar-examples/tinytodo.
+// The `// @id:` markers below are presenter bookmarks (cedar-go auto-numbers
+// policies internally). Source: cedar-policy/cedar-examples/tinytodo.
 
 // @id: policy0
 permit (
@@ -16,12 +18,12 @@ permit (
 );
 
 // @id: policy1
-// NOTE: upstream TinyTodo uses `resource is List`, but the `is` operator is not
-// supported by the older cedar-policy bundled in cedar-agent 0.2.2 (it rejects it
-// at load → deny-all). Guarding on the List-only `owner` attribute is semantically
-// equivalent here: `List` is the only entity type that declares an `owner`.
+// Owners get full control of their lists. This is upstream TinyTodo verbatim,
+// including the `resource is List` type guard — the Cedar Go SDK supports the
+// modern `is` operator, so the workaround the old cedar-agent 0.2.2 forced
+// (guarding on the `owner` attribute) is no longer needed.
 permit (principal, action, resource)
-when { resource has owner && resource.owner == principal };
+when { resource is List && resource.owner == principal };
 
 // @id: policy2
 permit (principal, action == Action::"GetList", resource)
@@ -37,9 +39,9 @@ when { principal in resource.editors };
 
 // ===========================================================================
 // ON-STAGE BEAT — "interns may not create lists".
-// Uncomment the policy body below (leave the `// @id:` marker as-is), then run
-// `make gen` and commit. Argo CD syncs, cedar-agent reloads, and an intern
-// (User::"aaron" in Team::"interns") is DENIED CreateList while others succeed.
+// Uncomment the policy body below (leave the `// @id:` marker as-is) and commit.
+// Argo CD syncs, the server hot-reloads, and an intern (User::"aaron" in
+// Team::"interns") is DENIED CreateList while everyone else still succeeds.
 // ===========================================================================
 // @id: policy5
 // forbid (

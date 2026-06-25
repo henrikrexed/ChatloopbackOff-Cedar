@@ -8,14 +8,15 @@ resources:
   - tinytodo-server.yaml
   - tinytodo-client.yaml
 
-# Hash-suffixed so any edit to policies.json / the schema produces a new
-# ConfigMap name, which rolls the cedar-agent pod and reloads the policy.
-# This is what turns "merge a policy PR" into a live decision change on stage.
-# cedar-agent 0.2.2 loads --policies / --schema as JSON, so these are the
-# cedar-agent JSON artifacts (policies = array of {id, content}; schema =
-# Cedar JSON schema). The Cedar text itself lives in each policy "content".
+# The server embeds the Cedar Go SDK and reads the Cedar source DIRECTLY, so the
+# ConfigMap ships policies.cedar as-is (no JSON conversion, no schema needed at
+# runtime). The name is kept STABLE (disableNameSuffixHash) on purpose: a content
+# change updates this ConfigMap in place, the kubelet propagates the new file to
+# the mounted volume, and the server hot-reloads it — flipping the live decision
+# WITHOUT rolling the pod, so lists created on stage survive the policy reveal.
 configMapGenerator:
   - name: cedar-policies
     files:
-      - cedar-policies/policies.json
-      - cedar-policies/schema.cedarschema.json
+      - cedar-policies/policies.cedar
+    options:
+      disableNameSuffixHash: true

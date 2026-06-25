@@ -15,48 +15,32 @@ spec:
       labels:
         app.kubernetes.io/name: tinytodo-server
     spec:
-      # cedar-agent runs as a sidecar in the SAME pod so the Rust server can
-      # reach it on 127.0.0.1:8180 (the URL the upstream tinytodo server uses),
-      # with no app patch and no Service hop. Policies/schema are mounted from
-      # the kustomize-generated cedar-policies ConfigMap; a policy change
-      # rotates the ConfigMap hash -> this Deployment rolls -> cedar-agent
-      # reloads with the new policy. That is the GitOps demo beat.
+      # The server embeds the Cedar Go SDK and authorizes IN-PROCESS — no
+      # cedar-agent sidecar. The Cedar policy source is mounted from the
+      # `cedar-policies` ConfigMap (stable name, see deploy/kustomization.yaml).
+      # The server polls that file and hot-reloads the policy set when it changes,
+      # so a merged policy PR (Argo CD updates the ConfigMap in place) flips
+      # decisions live WITHOUT rolling the pod — the in-memory lists created on
+      # stage survive the reveal. That is the GitOps demo beat.
       containers:
-        - name: cedar-agent
-          image: permitio/cedar-agent:0.2.2@sha256:2a7713bce95220eb2ad870ba311f1ae8a4d6e607d13720747d75b96cb0c551ca
+        - name: tinytodo-server
+          image: ghcr.io/henrikrexed/tinytodo-server:dev
           env:
-            - name: CEDAR_AGENT_ADDR
-              value: "127.0.0.1"
-            - name: CEDAR_AGENT_PORT
-              value: "8180"
-            - name: CEDAR_AGENT_POLICIES
-              value: /cedar/policies.json
-            - name: CEDAR_AGENT_SCHEMA
-              value: /cedar/schema.cedarschema.json
+            - name: CEDAR_POLICIES_PATH
+              value: /cedar/policies.cedar
           ports:
-            - name: cedar-http
-              containerPort: 8180
+            - name: http
+              containerPort: 8080
           volumeMounts:
             - name: cedar-policies
               mountPath: /cedar
               readOnly: true
-          resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              cpu: 250m
-              memory: 256Mi
-        - name: tinytodo-server
-          image: ghcr.io/henrikrexed/tinytodo-server:dev
-          env:
-            # Must match the cedar-agent URL the forked server reads (set when
-            # the image is built in the "fork TinyTodo source" task).
-            - name: CEDAR_AGENT_URL
-              value: http://127.0.0.1:8180
-          ports:
-            - name: http
-              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
           resources:
             requests:
               cpu: 50m

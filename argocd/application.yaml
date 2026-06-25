@@ -1,7 +1,8 @@
 # Argo CD Application for ACT 1 (TinyTodo + Cedar). Argo watches the deploy/
 # path of THIS repo and syncs it into the cedar-tinytodo namespace. On stream:
-# edit a Cedar policy -> PR -> merge -> Argo auto-syncs -> cedar-agent rolls ->
-# the decision changes live. This is the "change, PR, release, sync" beat.
+# edit a Cedar policy -> PR -> merge -> Argo auto-syncs the ConfigMap in place ->
+# the server hot-reloads the policy set (no pod roll) -> the decision changes live.
+# This is the "change, PR, release, sync" beat.
 #
 # Apply of this Application is gated (board-side) on the cluster existing:
 # the cedar-webhook-certs Secret + the proxmox-clusters fix-branch merge.
