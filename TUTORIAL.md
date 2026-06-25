@@ -61,12 +61,34 @@ kubectl get crd policies.cedar.k8s.aws  # the Policy CRD the crd store reads
 kubectl get validatingwebhookconfiguration cedar-validating-webhook
 ```
 
-### 0.2 Set up the demo sandbox (one command block)
+> **🚦 Preflight gate — do not skip.** All four commands must succeed. The one that
+> actually gates the demo is the CRD check:
+>
+> ```text
+> $ kubectl get crd policies.cedar.k8s.aws
+> Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io
+> "policies.cedar.k8s.aws" not found
+> ```
+>
+> If you see `NotFound`, **stop here** — the cluster's Cedar **admission layer is not
+> enabled yet**, so nothing below (§2–§4) is governed by Cedar; every `kubectl` just
+> falls through to RBAC. Note the webhook static pod can be `Running` and the CRD still
+> be absent: the cluster boots with a `directory`-store-only config, and the Policy CRD
+> + authorizer RBAC + `crd` store are a **one-time post-Running enablement** applied
+> once per cluster (operator task, off-stream). Run it, then re-check — see
+> [`cedar-webhook-policies/README.md` → "How these load (prerequisites)"](cedar-webhook-policies/README.md#how-these-load-prerequisites)
+> and `proxmox-clusters/clusters/cedar-livestream-demo/cedar/README.md` §5. Only proceed
+> once `kubectl get crd policies.cedar.k8s.aws` returns the CRD.
+
+### 0.2 Set up the demo sandbox — required, do not skip
 
 We act as different identities with `kubectl --as` (impersonation). For those
 requests to reach **admission**, the impersonated user must first pass
 **authorization** — so we grant the demo identity ordinary edit rights in a
 throwaway namespace. Cedar then does the interesting work at the admission layer.
+**Skipping this block is the #1 way the demo "doesn't work": without the
+rolebinding, `deploy-bot` is denied by RBAC long before Cedar is consulted** (see
+the troubleshooting box in §2).
 
 ```bash
 kubectl create namespace cedar-demo
@@ -75,6 +97,9 @@ kubectl create namespace cedar-demo
 # so the request reaches the Cedar admission webhook where our policies apply.
 kubectl -n cedar-demo create rolebinding demo-deploy-bot \
   --clusterrole=edit --user=deploy-bot
+
+# Verify the grant landed (must print "yes"):
+kubectl auth can-i create configmaps -n cedar-demo --as=deploy-bot
 ```
 
 > Impersonation (`--as`) requires your own kubeconfig to hold the `impersonate`
@@ -117,6 +142,19 @@ Clean those up so the namespace is empty for the policy steps:
 kubectl -n cedar-demo delete configmap app-config
 kubectl -n cedar-demo delete secret app-secret
 ```
+
+> **🩺 Troubleshooting — if §2 does *not* print "created".** These two errors mean a
+> preflight step was missed, not that the demo is broken:
+>
+> | What you see | Cause | Fix |
+> |---|---|---|
+> | `configmaps is forbidden: User "deploy-bot" cannot create resource "configmaps" ... in the namespace "cedar-demo"` | You skipped **§0.2** — `deploy-bot` has no RBAC, so it's denied *before* admission. (Note the message is an RBAC denial, not a Cedar one.) | Run the §0.2 block (namespace + `demo-deploy-bot` rolebinding), then retry. |
+> | `customresourcedefinitions ... "policies.cedar.k8s.aws" not found` (back in §0.1) | The cluster's Cedar admission layer isn't enabled. | Apply the one-time enablement from the §0.1 preflight gate, then restart from §0.1. |
+>
+> A quick way to confirm Cedar (not RBAC) is deciding: with §0.2 applied and **no**
+> demo policies loaded, the two creates above succeed; after §3.1 the *same* create
+> fails with `admission webhook "vpolicy.cedar.k8s.aws" denied the request`. The
+> `vpolicy.cedar.k8s.aws` source string is how you know it was Cedar, not RBAC.
 
 ---
 
